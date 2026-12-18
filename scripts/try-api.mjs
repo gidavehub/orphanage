@@ -90,6 +90,20 @@ try {
   check([302, 303, 307].includes(admin.status), "the admin sends a visitor without a session to sign in", String(admin.status));
   const img = await call(`/_next/image?url=${encodeURIComponent("/media/img/about.fb8d8339.webp")}&w=640&q=75`, { headers: { accept: "image/webp" } });
   check(img.status === 200, "the image optimizer resizes a photo from public/", `${img.status}${img.status === 200 ? "" : ` ${img.text.slice(0, 120)}`}`);
+  // A real Server Action behind proxy.ts: "Forgot your password?" for an address that has no account
+  // (it answers the same either way and sends nothing). Every dashboard save takes this path; until
+  // 18 Dec 2026 the wrapper's body stream made them all hang until Cloud Run's timeout.
+  const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, "functions", "app", ".next", "server", "server-reference-manifest.json"), "utf8"));
+  const forgotId = Object.entries(manifest.node ?? {}).find(([, v]) => /admin[\\/]forgot/.test(JSON.stringify(v)) && JSON.stringify(v).includes("forgotAction"))?.[0];
+  if (!forgotId) check(false, "a dashboard save (Server Action) answers", "forgotAction not found in the build's server-reference-manifest.json");
+  else {
+    const fd = new FormData();
+    fd.append("1_email", "nobody@example.invalid");
+    fd.append("0", '["$undefined","$K1"]');
+    const started2 = Date.now();
+    const action = await call("/admin/forgot", { method: "POST", body: fd, headers: { "next-action": forgotId, accept: "text/x-component", origin: "https://orphanage-delta.vercel.app" }, signal: AbortSignal.timeout(30_000) }).catch((err) => ({ status: 0, text: String(err) }));
+    check(action.status === 200 && /"status":"(success|error)"/.test(action.text), "a dashboard save (Server Action) answers", `${action.status} after ${Date.now() - started2} ms ${action.text.slice(0, 160).replace(/\s+/g, " ")}`);
+  }
 } finally {
   server.close();
 }

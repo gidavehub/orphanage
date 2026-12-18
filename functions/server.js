@@ -44,10 +44,19 @@ function nextHandler() {
 // Start Next with the container (the kept-warm instance included), not on the first visitor's call.
 nextHandler().catch((err) => console.error("Next did not start; the first request tries again.", err));
 
-/** The request as Next needs it: the body readable again, the visitor's host and address. */
+/**
+ * The request as Next needs it: the body readable again, the visitor's host and address.
+ *
+ * The body is a plain byte stream, like the request Node itself hands Next. Not Readable.from():
+ * behind proxy.ts (every /admin page) Next copies the body aside and swaps it back in
+ * (next/dist/server/body-streams.js), and an object-mode Readable.from() stream can't be read
+ * after that swap. Every dashboard save (Server Action) hung until Cloud Run's 300 s timeout,
+ * 17 Nov to 18 Dec 2026. scripts/try-api.mjs checks a real Server Action now.
+ */
 function asSent(req) {
-  const body = req.rawBody && req.rawBody.length ? [req.rawBody] : [];
-  const r = Readable.from(body);
+  const r = new Readable({ read() {} });
+  if (req.rawBody && req.rawBody.length) r.push(req.rawBody);
+  r.push(null);
   for (const k of ["headers", "rawHeaders", "method", "url", "httpVersion", "httpVersionMajor", "httpVersionMinor", "socket", "connection", "trailers", "rawTrailers"]) r[k] = req[k];
   const headers = { ...req.headers };
   const forwarded = String(headers["x-forwarded-host"] || "").split(",")[0].trim().toLowerCase();
